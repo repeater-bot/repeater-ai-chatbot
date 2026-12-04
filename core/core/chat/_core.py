@@ -2,7 +2,6 @@
 import uuid
 import atexit
 import asyncio
-import traceback
 from pathlib import Path
 from typing import (
     AsyncGenerator,
@@ -17,19 +16,11 @@ from fastapi import Request as FastAPI_Request
 
 # ==== 自定义库 ==== #
 from ...call_api.completions_api import (
-    Runtime as RequestRuntime,
-    Response as ModelResponse,
-    CallAPIException,
     Delta,
     StreamClient,
     NoStreamClient
 )
-from ...model_requester import (
-    ModelRequester,
-    MultiResponse
-)
 from ...user_data_managers.context import (
-    ContextLoader,
     ContentRole,
     ContentUnit,
 )
@@ -47,10 +38,6 @@ from ...assist_struct import (
     CrossUserDataRouting,
     AdditionalData
 )
-from ...special_exception import HTTPException
-from ...request_log import (
-    TimeStamp
-)
 from ...clients.model_info import (
     ModelInfo
 )
@@ -58,13 +45,6 @@ from ...template_render import (
     TemplateParser
 )
 from ...runtime_container import RepeaterRuntime
-from ._make_request import make_request
-from ._make_context import make_context
-from ._post_treatment import post_treatment
-from ._check_rul import check_rul
-from ._task_lifespan import TaskLifespan
-from ._get_model import get_model
-from ._merge_configs import merge_configs
 from ._chat import Chat
 
 class Core:

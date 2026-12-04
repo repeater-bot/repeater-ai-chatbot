@@ -31,7 +31,6 @@ from ...model_requester import (
     MultiResponse
 )
 from ...user_data_managers.context import (
-    ContextLoader,
     Context,
     ContentRole,
     ContentUnit,

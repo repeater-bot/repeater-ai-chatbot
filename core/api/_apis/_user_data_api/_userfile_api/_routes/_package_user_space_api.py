@@ -23,7 +23,7 @@ async def get_userdata_file(user_id: str):
     # 创建虚拟文件缓冲区
     buffer = BytesIO()
     server = RepeaterMain.get_now_server()
-    context_loader = server.core.get_context_loader()
+    context_loader = server.runtime.context_loader
     prompt_manager = server.runtime.prompt_manager
     config_manager = server.runtime.user_config_manager
     program_data_manager = server.runtime.program_data_manager
