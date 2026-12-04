@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 
 from ..user_data_managers.context import (
     Context,
@@ -28,6 +29,7 @@ from typing import (
     AsyncGenerator,
     NoReturn,
     Callable,
+    Awaitable,
 )
 from loguru import logger
 from fastapi import Request as FastAPI_Request
@@ -56,7 +58,12 @@ class ModelRequester:
         self._fastapi_request = fastapi_request
         self._stream_chunk_queue: asyncio.Queue[Delta | ContentUnit | None] = asyncio.Queue()
         self._tool_responses: list[list[ContentUnit]] = []
-        self._last_turn_inject_message: Callable[[], str | None] = lambda: None
+        self._last_turn_inject_message: Callable[[], str | None | Awaitable[str | None]] = lambda: None
+        self._running: bool = False
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
     
     async def generator(self) -> AsyncGenerator[Delta | ContentUnit, None]:
         failed_times: int = 0
@@ -71,8 +78,14 @@ class ModelRequester:
                 break
             yield delta
     
-    def set_last_turn_inject_message_callback(self, callback: Callable[[], str | None]):
+    def set_last_turn_inject_message_callback(self, callback: Callable[[], str | None | Awaitable[str | None]]):
         self._last_turn_inject_message = callback
+
+    async def get_last_turn_inject_message(self) -> str | None:
+        raw_result = self._last_turn_inject_message()
+        if inspect.isawaitable(raw_result):
+            return await raw_result
+        return raw_result
     
     async def _parse_response(
             self,
@@ -111,14 +124,33 @@ class ModelRequester:
                     request.context = response.new_context
                 request.context.extend(results)
 
-                message = self._last_turn_inject_message()
+                message = await self.get_last_turn_inject_message()
 
-                if message:
+                if message is not None:
                     new_content = ContentUnit(
                         role = ContentRole.USER,
                         content = message
                     )
                     request.context.append(new_content)
+                
+                if not request.tool_calling_remove_reasoning:
+                    request.remove_reasoning_prompt = False
+                    
+                response.new_context.clear()
+                raise Regenerate(request)
+        else:
+            message = await self.get_last_turn_inject_message()
+            if message is not None:
+                new_content = ContentUnit(
+                    role = ContentRole.USER,
+                    content = message
+                )
+                if request.context:
+                    request.context.append(new_content)
+                else:
+                    request.context = Context(
+                        context_list = [new_content]
+                    )
                 
                 if not request.tool_calling_remove_reasoning:
                     request.remove_reasoning_prompt = False
@@ -207,6 +239,7 @@ class ModelRequester:
             )
             request.tools = ToolsCaller.to_request(available_tool_calls)
             request.tool_choice = ToolsCaller.to_choice(tool_choice_model)
+        self._running = True
         try:
             await self._generate_loop(
                 user_id,
@@ -225,6 +258,7 @@ class ModelRequester:
             runtime.content_buffer.clear()
             return responses
         finally:
+            self._running = False
             request.remove_reasoning_prompt = remove_reasoning_prompt
     
     async def _send_request(

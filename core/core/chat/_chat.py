@@ -160,6 +160,7 @@ class Chat:
         self.load_prompt = load_prompt
         self.allowed_tool_calls = allowed_tool_calls
         self.stream = stream
+        self._last_turn_inject_messages: asyncio.Queue[str] = asyncio.Queue()
 
         # 是否保存上下文
         if save_context is None:
@@ -202,6 +203,10 @@ class Chat:
             model_info_client = self.runtime.model_info_client,
             stream_api_client = stream_api_client,
             no_stream_api_client = no_stream_api_client
+        )
+        
+        self.model_caller.set_last_turn_inject_message_callback(
+            callback = self._last_turn_callback
         )
     # endregion
 
@@ -516,6 +521,29 @@ class Chat:
             available_tool_calls = set()
 
         return request, max_generate_times, available_tool_calls
+    # endregion
+
+    async def _last_turn_callback(self) -> str | None:
+        if self._last_turn_inject_messages.empty():
+            return None
+        text_buffer: list[str] = []
+        for index in range(self._last_turn_inject_messages.qsize()):
+            text_buffer.append(await self._last_turn_inject_messages.get())
+        return '\n'.join(text_buffer)
+
+    # region > submit message at runtime
+    async def submit_message(
+            self,
+            message: str
+        ):
+        """
+        在运行时提交一条消息
+        """
+        if not self.model_caller.is_running:
+            raise RuntimeError("Model Requester is not running")
+        await self._last_turn_inject_messages.put(
+            message
+        )
     
     # region > Chat
     async def chat(
