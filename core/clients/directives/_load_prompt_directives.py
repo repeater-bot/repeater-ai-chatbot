@@ -1,5 +1,5 @@
 from yarl import URL
-from ...runtime_container import RuntimeContainer
+from ...clients.static_resources_client import StaticResourcesClient
 from ...global_config_manager import ConfigManager
 
 def directive_path(
@@ -11,13 +11,12 @@ def directive_path(
 
 async def load_prompt_directive(
     base_type: str,
-    directive_name: str
+    directive_name: str,
+    static_client: StaticResourcesClient
 ):
-    runtime = RuntimeContainer.get_runtime()
     config = ConfigManager.get_configs()
 
     base_path = config.prompt.directive_base_path
-    static_client = runtime.static_resources_client
     directive_file = f"{directive_name}.md"
     url = directive_path(
         URL(base_path),

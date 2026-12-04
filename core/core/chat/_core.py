@@ -41,6 +41,9 @@ from ...assist_struct import (
 from ...clients.model_info import (
     ModelInfo
 )
+from ...clients.static_resources_client import (
+    StaticResourcesClient
+)
 from ...template_render import (
     TemplateParser
 )
@@ -141,9 +144,19 @@ class Core:
         self,
         user_config: UserConfigs,
         global_config: GlobalConfigs,
+        static_client: StaticResourcesClient,
         model: ModelInfo | None = None,
         user_info: RequestUserInfo | None = None,
     ) -> TemplateParser:
+        """
+        获取模板解析器
+
+        :param user_config: 用户配置
+        :param global_config: 全局配置
+        :param model: 模型信息
+        :param user_info: 用户信息
+        :return: 模板解析器
+        """
         if model is None:
             model_id = user_config.model_id
             if model_id is None:
@@ -156,7 +169,8 @@ class Core:
             model = model,
             user_info = user_info,
             global_config = global_config,
-            user_config = user_config
+            user_config = user_config,
+            static_client = static_client,
         )
         return template_parser
     # endregion

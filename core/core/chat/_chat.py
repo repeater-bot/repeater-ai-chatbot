@@ -56,6 +56,9 @@ from ...request_log import (
 from ...clients.model_info import (
     ModelInfo
 )
+from ...clients.static_resources_client import (
+    StaticResourcesClient
+)
 from ...template_render import (
     TemplateParser
 )
@@ -363,6 +366,7 @@ class Chat:
         self,
         user_config: UserConfigs,
         global_config: GlobalConfigs,
+        static_client: StaticResourcesClient,
         model: ModelInfo | None = None,
         user_info: RequestUserInfo | None = None,
     ) -> TemplateParser:
@@ -387,7 +391,8 @@ class Chat:
             model = model,
             user_info = user_info,
             global_config = global_config,
-            user_config = user_config
+            user_config = user_config,
+            static_client = static_client,
         )
         return template_parser
     # endregion
@@ -656,6 +661,7 @@ class Chat:
                                 global_config = self.global_configs,
                                 model = model,
                                 user_info = user_info,
+                                static_client = self.runtime.static_resources_client
                             )
                         # endregion
 
