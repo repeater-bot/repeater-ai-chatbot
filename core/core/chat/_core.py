@@ -20,7 +20,9 @@ from ...call_api.completions_api import (
     Runtime as RequestRuntime,
     Response as ModelResponse,
     CallAPIException,
-    Delta
+    Delta,
+    StreamClient,
+    NoStreamClient
 )
 from ...model_requester import (
     ModelRequester,
@@ -63,12 +65,20 @@ from ._check_rul import check_rul
 from ._task_lifespan import TaskLifespan
 from ._get_model import get_model
 from ._merge_configs import merge_configs
+from ._chat import Chat
 
 class Core:
     # region > init
     def __init__(self, runtime: RepeaterRuntime, max_concurrency: int | None = None):
         # 配置最大并发数
-        self._max_concurrency = max_concurrency
+        global_configs = ConfigManager.get_configs()
+        self._max_concurrency = (
+            max_concurrency
+            if max_concurrency is not None else
+            global_configs.callapi.max_concurrency
+        )
+        self.stream_client = StreamClient(max_concurrency = self._max_concurrency)
+        self.no_stream_client = NoStreamClient(max_concurrency = self._max_concurrency)
 
         # 全局锁(用于获取会话锁)
         self.lock = asyncio.Lock()
@@ -91,24 +101,6 @@ class Core:
         
         # 注册退出函数
         atexit.register(_exit)
-    # endregion
-
-    # region > get namespace lock
-    async def _get_rul(
-            self,
-            user_id: str,
-            branch_id: str
-        ) -> asyncio.Lock:
-        """
-        获取指定用户的命名空间锁
-
-        :param user_id: 用户ID
-        :return:该命名空间的锁
-        """
-        
-        return await self.namespace_locks.get_lock(
-            (user_id, branch_id)
-        )
     # endregion
     
     # region > nickname mapping
@@ -164,68 +156,6 @@ class Core:
         return config
     # endregion
 
-    # region > get context
-    def get_context_loader(self) -> ContextLoader:
-        """
-        加载上下文
-        :return: 上下文加载器
-        """
-        context_loader = ContextLoader(
-            config=self.runtime.user_config_manager,
-            prompt=self.runtime.prompt_manager,
-            context=self.runtime.context_manager,
-        )
-        return context_loader
-    # endregion
-
-    # region > load blacklist
-    async def load_blacklist(self, global_configs: GlobalConfigs, path: str | Path | None = None) -> None:
-        """
-        加载黑名单
-
-        :param path: 黑名单文件路径
-        """
-        if not path:
-            blacklist_file_path = Path(global_configs.blacklist.file_path)
-        else:
-            blacklist_file_path = Path(path)
-        
-        if blacklist_file_path.exists():
-            self.runtime.blacklist.clear()
-            async with aiofiles.open(blacklist_file_path, "r") as f:
-                try:
-                    self.runtime.blacklist.load(await f.read())
-                except ValueError as e:
-                    logger.warning(
-                        "load blacklist failed: {error}",
-                        error = str(e),
-                    )
-    # endregion
-
-    # region > in blacklist
-    async def in_blacklist(self, user_id: str) -> bool:
-        """
-        判断用户是否在黑名单中
-
-        :param user_id: 用户ID
-        :return: 是否在黑名单中
-        """
-        async def _match_blacklist(user_id: str, timeout: int | float | None) -> bool:
-            if timeout is not None:
-                return bool(await asyncio.wait_for(asyncio.to_thread(self.runtime.blacklist.check, user_id), timeout = timeout))
-            else:
-                return bool(await asyncio.to_thread(self.runtime.blacklist.check, user_id))
-        
-        try:
-            if await _match_blacklist(user_id, self.runtime.blacklist_match_timeout):
-                logger.info("User in blacklist", user_id = user_id)
-                return True
-        except asyncio.exceptions.TimeoutError:
-            logger.warning("Blacklist match timeout", user_id = user_id)
-            return False
-        return False
-    # endregion
-
     # region > get_template_parser
     async def get_template_parser(
         self,
@@ -264,6 +194,14 @@ class Core:
         return parsed_cross_user_data_routing
     # endregion
 
+    # region > Inject Message
+    async def inject_message(
+            self,
+            task_id: uuid.UUID,
+            message: str,
+        ) -> None:
+        pass
+
     # region > Chat
     async def chat(
             self,
@@ -271,6 +209,7 @@ class Core:
             message: str | None,
             user_id: str,
             context_branch_id: str | None = None,
+            prompt_branch_id: str | None = None,
             task_id: str | uuid.UUID | None = None,
             suffix: str | None = None,
             echo: bool | None = None,
@@ -321,343 +260,59 @@ class Core:
         :param extra_bodys: 额外请求参数
         :return: 返回对话结果
         """
-        try:
-            # 记录开始时间
-            task_start_time = TimeStamp()
-
-            if task_id is None:
-                task_id = uuid.uuid4()
-
-            logger.info("====================================", user_id = user_id)
-            logger.info(
-                "Start Task {task_id}",
-                user_id = user_id,
-                task_id = task_id,
+        user_configs = await self.get_config(
+            user_id = user_id,
+        )
+        parsed_cross_user_data_routing = await self.fill_missing_cross_user_data_routing(
+            user_id = user_id,
+            cross_user_data_routing = cross_user_data_routing,
+        )
+        if parsed_cross_user_data_routing.config.load_from_user_id != user_id:
+            submit_user_configs = await self.get_config(
+                user_id = parsed_cross_user_data_routing.config.load_from_user_id,
             )
+        else:
+            submit_user_configs = user_configs
+        
+        if task_id is None:
+            task_id = uuid.uuid4()
+        else:
+            task_id = task_id
+        
+        chat = Chat(
+            fastapi_request = fastapi_request,
+            user_id = user_id,
+            namespace_locks = self.namespace_locks,
+            runtime = self.runtime,
+            user_configs = submit_user_configs,
+            stream_api_client = self.stream_client,
+            no_stream_api_client = self.no_stream_client,
+            context_branch_id = context_branch_id,
+            prompt_branch_id = prompt_branch_id,
+            task_id = task_id,
+            echo = echo,
+            fim_mode = fim_mode,
+            history_messages = history_messages,
+            history_msg_role_map = history_msg_role_map,
+            user_info = user_info,
+            role = role,
+            assistant_role = assistant_role,
+            role_name = role_name,
+            extra_template_fields = extra_template_fields,
+            temporary_prompt = temporary_prompt,
+            additional_data = additional_data,
+            model_id = model_id,
+            thinking = thinking,
+            load_prompt = load_prompt,
+            save_context = save_context,
+            save_new_only = save_new_only,
+            allowed_tool_calls = allowed_tool_calls,
+            stream = stream,
+        )
 
-            # region [Getting Config]
-            global_configs = ConfigManager.get_configs()
-            configs = await self.get_config(user_id)
-            if user_configs is not None:
-                configs = merge_configs(configs, user_configs)
-            # endregion
-
-            # region [Getting Context Loader]
-            context_loader = self.get_context_loader()
-            if context_branch_id is None:
-                context_branch_id = await context_loader.get_active_branch_id(user_id)
-            # endregion
-
-            # 获取用户锁对象
-            lock = await self._get_rul(
-                user_id,
-                context_branch_id
-            )
-
-            enable_rul = check_rul(
-                fim_mode = fim_mode,
-                configs = configs,
-                global_configs = global_configs,
-                save_context = save_context
-            )
-
-            # 进入RUL执行
-            async with TaskLifespan(
-                user_id = user_id,
-                task_id = task_id,
-                rul = lock,
-                enable_rul = enable_rul,
-                runtime = self.runtime
-            ) as task_lifespan:
-                task_status_stack = task_lifespan.task_status_stack
-
-                # 进入状态
-                with task_status_stack.enter("Tasking"):
-                    logger.info(
-                        "Enter Task {task_id}",
-                        user_id = user_id,
-                        task_id = task_lifespan.task_id_str
-                    )
-                
-                    with task_status_stack.enter("Prepareing"):
-                        prepare_start_time = TimeStamp()
-
-                        # region [Checking Blacklist]
-                        with task_status_stack.enter("Checking Blacklist"):
-                            # 判断用户是否在黑名单中
-                            if await self.in_blacklist(user_id):
-                                raise HTTPException(
-                                    status_code = 403,
-                                    detail = "Error: Sorry, you are in blacklist.",
-                                )
-                            
-                            if not global_configs.model.stream and stream:
-                                raise HTTPException(
-                                    status_code = 403,
-                                    detail = "Error: The streaming response feature is turned off in the server configuration.",
-                                )
-                        # endregion
-
-                        # region [Pre-Processing Arguments]
-                        with task_status_stack.enter("Pre-Processing Arguments"):
-                            extra_template_fields = extra_template_fields or {}
-                        # endregion
-                        
-                        # region [Processing Cross User Data Access]
-                        with task_status_stack.enter("Processing Cross User Data Access"):
-                            if not configs.cross_user_data_access:
-                                logger.warning("Cross user data routing is not allowed.", user_id = user_id)
-                                cross_user_data_routing = None
-                            elif not global_configs.user_data.cross_user_data_access:
-                                logger.warning("Cross user data routing is not allowed.", user_id = user_id)
-                                cross_user_data_routing = None
-                        
-                            parsed_cross_user_data_routing = await self.fill_missing_cross_user_data_routing(user_id, cross_user_data_routing)
-
-                            if user_id != parsed_cross_user_data_routing.config.load_from_user_id:
-                                configs = await self.get_config(parsed_cross_user_data_routing.config.load_from_user_id)
-                        # endregion
-                        
-                        # region [Getting model]
-                        with task_status_stack.enter("Getting model"):
-                            model_id, model = await get_model(
-                                model_id = model_id,
-                                model_client = self.runtime.model_info_client,
-                                user_configs = configs,
-                                global_configs = global_configs
-                            )
-                        # endregion
-
-                        # region [Getting model info]
-                        with task_status_stack.enter("Mapping user name"):
-                            # 进行用户名映射
-                            user_info = await self.nickname_mapping(
-                                user_id = user_id,
-                                user_info = user_info,
-                                global_configs = global_configs
-                            )
-                        # endregion
-
-                        # region [Getting template parser]
-                        with task_status_stack.enter("Getting template parser"):
-                            # 获取变量展开器以展开变量内容
-                            template_parser = await self.get_template_parser(
-                                user_config = configs,
-                                global_config = global_configs,
-                                model = model,
-                                user_info = user_info,
-                            )
-                        # endregion
-
-                        # region [Processing context]
-                        with task_status_stack.enter("Processing context"):
-                            submit_context, user_input = await make_context(
-                                user_id = user_id,
-                                message = message,
-                                configs = configs,
-                                context_loader = context_loader,
-                                active_context_id = context_branch_id,
-                                template_parser = template_parser,
-                                static_resources_client = self.runtime.static_resources_client,
-                                history_messages = history_messages if not fim_mode else [],
-                                history_msg_role_map = history_msg_role_map,
-                                role = role,
-                                role_name = role_name,
-                                extra_template_fields = extra_template_fields,
-                                temporary_prompt = temporary_prompt,
-                                additional_data = additional_data,
-                                load_prompt = load_prompt,
-                                cross_user_data_routing = parsed_cross_user_data_routing,
-                                task_status_stack = task_status_stack
-                            )
-                            if suffix:
-                                suffix = await template_parser.render_ex(
-                                    suffix,
-                                    user_id,
-                                    **extra_template_fields
-                                )
-                        # endregion
-                        
-                        # region [Make Request Object]
-                        with task_status_stack.enter("Make Request Object"):
-                            request = await asyncio.to_thread(
-                                make_request,
-                                user_id = user_id,
-                                user_input = user_input,
-                                suffix = suffix,
-                                echo = echo,
-                                fim_mode = fim_mode,
-                                user_info = user_info,
-                                submit_context = submit_context,
-                                model_id = model_id,
-                                model = model,
-                                configs = configs,
-                                global_configs = global_configs,
-                                assistant_role = assistant_role,
-                                role_name = role_name,
-                                thinking = thinking,
-                                extra_bodys = extra_bodys
-                            )
-
-                            if configs.max_generate_times:
-                                max_generate_times = configs.max_generate_times
-                            else:
-                                max_generate_times = global_configs.callapi.max_generate_times
-                            
-                            if global_configs.tool_calls.enabled:
-                                tool_calls_configs = global_configs.tool_calls
-                                server_registed_tools = tool_calls_configs.registed
-                                if allowed_tool_calls:
-                                    user_registed_tools = allowed_tool_calls
-                                elif configs.allowed_tool_calls:
-                                    user_registed_tools = configs.allowed_tool_calls
-                                elif tool_calls_configs.allowed_by_default:
-                                    user_registed_tools = tool_calls_configs.allowed_by_default
-                                else:
-                                    user_registed_tools = set()
-
-                                available_tool_calls = server_registed_tools.intersection(user_registed_tools)
-                            else:
-                                available_tool_calls = set()
-                            
-                            # 创建内容缓冲区
-                            content_buffer = task_lifespan.task_content_buffer
-                        # endregion
-                        
-                        # region [Make Request Object]
-                        with task_status_stack.enter("Make Request Runtime Object"):
-                            request_runtime = RequestRuntime(
-                                client_pool = self.runtime.openai_pool,
-                                status_stack = task_status_stack,
-                                content_buffer = content_buffer
-                            )
-                        # endregion
-
-                        # region [Pre-filled output]
-                        with task_status_stack.enter("Pre-filled output"):
-                            # 输出 (为了自动填充输出内容)
-                            output = Response()
-                            output.model_group = model.parent
-                            output.model_name = model.name
-                            output.model_uid = model.uid
-                            output.user_raw_input = message
-
-                            if user_input is not None:
-                                output.user_input = user_input.content
-
-                            # 是否保存上下文
-                            if save_context is None:
-                                if configs.save_context is not None:
-                                    save_context = configs.save_context
-                                else:
-                                    save_context = global_configs.context.save_context
-                            
-                            # 是否在保存时删除多模态内容
-                            if configs.save_text_only is not None:
-                                save_only_text: bool = configs.save_text_only
-                            else:
-                                save_only_text: bool = global_configs.context.save_text_only
-                            
-                            if save_new_only is None:
-                                if configs.save_new_only is not None:
-                                    save_new_only = configs.save_new_only
-                                else:
-                                    save_new_only = global_configs.context.save_new_only
-                            
-                            enable_assistant_template = global_configs.text_template.enable.assistant_template
-
-                            request_statistics_template = configs.request_statistics_template
-                            if request_statistics_template is None:
-                                request_statistics_template = global_configs.text_template.request_statistics_template
-                        # endregion
-
-                        # region [Pre-filled Model Response]
-                        with task_status_stack.enter("Pre-filled Model Response"):
-                            model_response = ModelResponse(
-                                user_id = user_id,
-                                stream = request.stream
-                            )
-                            model_response.request_log.user_id = user_id
-                            model_response.request_log.task_id = task_lifespan.get_task_id_str()
-                            model_response.request_log.task_start_time = task_start_time
-                            model_response.request_log.prepare_start_time = prepare_start_time
-                    
-                    # 记录预处理结束时间
-                    prepare_end_time = TimeStamp()
-
-                    model_response.request_log.prepare_end_time = prepare_end_time
-                    request_runtime.response = model_response
-
-                    # region [Requesting]
-                    with task_status_stack.enter("Requesting"):
-                        # 初始化 Client 并设置并发大小
-                        model_caller = ModelRequester(
-                            user_id = user_id,
-                            user_configs = configs,
-                            global_configs = global_configs,
-                            fastapi_request = fastapi_request,
-                            model_info_client = self.runtime.model_info_client,
-                            max_concurrency = (
-                                global_configs.callapi.max_concurrency
-                                if self._max_concurrency is None else self._max_concurrency
-                            ),
-                            context_loader = context_loader,
-                            static_resources_client = self.runtime.static_resources_client
-                        )
-                        try:
-                            model_responses: MultiResponse | None = None
-                            
-                            async def submit():
-                                nonlocal output, model_responses
-                                model_responses = await model_caller.submit(
-                                    user_id = user_id,
-                                    request = request,
-                                    runtime = request_runtime,
-                                    max_generated_times = max_generate_times,
-                                    available_tool_calls = available_tool_calls,
-                                    stream = stream
-                                )
-                                
-                                output = await post_treatment(
-                                    user_id = user_id,
-                                    active_context_branch_id = context_branch_id,
-                                    output = output,
-                                    responses = model_responses,
-                                    template_parser = template_parser,
-                                    user_input = user_input,
-                                    save_context = save_context if not fim_mode else False,
-                                    save_new_only = save_new_only,
-                                    context_loader = context_loader,
-                                    task_status_stack = task_status_stack,
-                                    request_log_manager = self.runtime.request_log,
-                                    cross_user_data_routing = parsed_cross_user_data_routing,
-                                    enable_assistant_template = enable_assistant_template,
-                                    request_statistics_template = request_statistics_template,
-                                    save_only_text = save_only_text,
-                                )
-                            
-                            task = asyncio.create_task(submit())
-
-                            if stream:
-                                return model_caller.generator()
-                            else:
-                                await task
-                                return output
-                        except CallAPIException as e:
-                            traceback_info = traceback.format_exc()
-                            logger.exception(
-                                "CallAPI Error: \n{traceback_info}",
-                                user_id = user_id,
-                                traceback_info = traceback_info,
-                            )
-                            
-                            raise HTTPException(
-                                status_code = 500,
-                                detail = f"API Error: {e}"
-                            )
-                    # endregion
-        except Exception as e:
-            traceback_info = traceback.format_exc()
-            logger.error("API call failed: \n{traceback}", user_id = user_id, traceback = traceback_info)
-            raise
-    # endregion
+        result = await chat.chat(
+            message = message,
+            suffix = suffix,
+            extra_bodys = extra_bodys,
+        )
+        return result

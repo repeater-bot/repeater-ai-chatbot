@@ -1,4 +1,5 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, Field
+from .compression_context import CompressionContext
 
 class ContextConfig(BaseModel):
     context_shrink_limit: int | None = None
@@ -10,3 +11,5 @@ class ContextConfig(BaseModel):
     make_multimodal_message: bool = True
 
     max_log_length_for_non_text_content: int | None = 25
+
+    compression_context: CompressionContext = Field(default_factory = CompressionContext)

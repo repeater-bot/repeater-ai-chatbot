@@ -4,6 +4,7 @@ from ..user_data_managers.context import (
     Context,
     CallingRequest,
     ContentUnit,
+    ContentRole,
     ToolChoice,
 )
 from ..call_api.completions_api import (
@@ -25,7 +26,8 @@ from ..user_data_managers.user_config_manager import UserConfigs
 from ..global_config_manager import GlobalConfigs
 from typing import (
     AsyncGenerator,
-    NoReturn
+    NoReturn,
+    Callable,
 )
 from loguru import logger
 from fastapi import Request as FastAPI_Request
@@ -42,17 +44,11 @@ class ModelRequester:
             global_configs: GlobalConfigs,
             fastapi_request: FastAPI_Request,
             model_info_client: ModelsClient,
-            max_concurrency: int | None = None,
-            *args, **kwargs
+            stream_api_client: StreamClient,
+            no_stream_api_client: NoStreamClient
         ):
-        self._api_client = NoStreamClient(
-            max_concurrency = global_configs.callapi.max_concurrency
-            if max_concurrency is None else max_concurrency
-        )
-        self._stream_api_client = StreamClient(
-            max_concurrency = global_configs.callapi.max_concurrency
-            if max_concurrency is None else max_concurrency
-        )
+        self._api_client = no_stream_api_client
+        self._stream_api_client = stream_api_client
         self._user_configs = user_configs
         self._user_id = user_id
         self._global_configs = global_configs
@@ -60,6 +56,7 @@ class ModelRequester:
         self._fastapi_request = fastapi_request
         self._stream_chunk_queue: asyncio.Queue[Delta | ContentUnit | None] = asyncio.Queue()
         self._tool_responses: list[list[ContentUnit]] = []
+        self._last_turn_inject_message: Callable[[], str | None] = lambda: None
     
     async def generator(self) -> AsyncGenerator[Delta | ContentUnit, None]:
         failed_times: int = 0
@@ -73,6 +70,9 @@ class ModelRequester:
             if delta is None:
                 break
             yield delta
+    
+    def set_last_turn_inject_message_callback(self, callback: Callable[[], str | None]):
+        self._last_turn_inject_message = callback
     
     async def _parse_response(
             self,
@@ -110,6 +110,15 @@ class ModelRequester:
                 else:
                     request.context = response.new_context
                 request.context.extend(results)
+
+                message = self._last_turn_inject_message()
+
+                if message:
+                    new_content = ContentUnit(
+                        role = ContentRole.USER,
+                        content = message
+                    )
+                    request.context.append(new_content)
                 
                 if not request.tool_calling_remove_reasoning:
                     request.remove_reasoning_prompt = False

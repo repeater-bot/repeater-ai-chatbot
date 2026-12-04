@@ -8,7 +8,6 @@ from loguru import logger
 
 # ==== 自定义库 ==== #
 from ...user_data_managers.context import (
-    ContextLoader,
     ContentRole,
     Context,
     ContentUnit,
@@ -30,17 +29,17 @@ from ._get_context import get_context
 from ...clients.static_resources_client import (
     StaticResourcesClient
 )
+from ._ctx_data_manager import (
+    ContextDataManager,
+)
 
 async def make_context(
-    user_id: str,
     message: str | None,
+    ctx_data_manager: ContextDataManager,
     configs: UserConfigs,
-    context_loader: ContextLoader,
-    active_context_id: str | None,
     template_parser: TemplateParser,
     static_resources_client: StaticResourcesClient,
     task_status_stack: StatusStack[str],
-    cross_user_data_routing: CrossUserDataRouting[str],
     history_messages: list[ContentUnit] | None = None,
     history_msg_role_map: dict[ContentRole, ContentRole | None] | None = None,
     role: ContentRole = ContentRole.USER,
@@ -58,12 +57,11 @@ async def make_context(
                 load_prompt = configs.load_prompt
         
         submit_context: Context = await get_context(
-            context_loader = context_loader,
+            ctx_data_manager = ctx_data_manager,
             static_resources_client = static_resources_client,
             history_messages = history_messages,
             temporary_prompt = temporary_prompt,
             load_prompt = load_prompt,
-            cross_user_data_routing = cross_user_data_routing,
             template_parser = template_parser,
         )
     
@@ -83,8 +81,7 @@ async def make_context(
     with task_status_stack.enter("Splicing user input"):
         user_input: ContentUnit | None
         if message is not None:
-            user_input = await context_loader.make_user_content(
-                user_id = user_id,
+            user_input = await ctx_data_manager.make_user_content(
                 new_message = message,
                 role = role,
                 role_name = role_name,
@@ -106,7 +103,7 @@ async def make_context(
                 if submit_context.total_length > max_context_length:
                     logger.info(
                         "Context length exceeds {max_context_length}, auto shrink",
-                        user_id = user_id,
+                        user_id = ctx_data_manager._user_id,
                         max_context_length = max_context_length
                     )
                     try:
@@ -114,7 +111,7 @@ async def make_context(
                     except Exception as e:
                         logger.error(
                             "Failed to shrink context: {error}",
-                            user_id = user_id,
+                            user_id = ctx_data_manager._user_id,
                             error = str(e)
                         )
                         raise HTTPException(

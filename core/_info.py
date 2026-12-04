@@ -1,6 +1,6 @@
 # ==== 模块信息 ==== #
 
-__version__ = "4.10.15.1"
+__version__ = "4.11.0.0"
 
 __author__ = "Qeggs"
 __license__ = "MIT"

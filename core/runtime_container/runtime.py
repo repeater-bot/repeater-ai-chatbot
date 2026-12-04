@@ -13,6 +13,9 @@ from ..data_manager import (
     ContextManager,
     PromptManager
 )
+from ..user_data_managers.context import (
+    ContextLoader
+)
 from ..user_data_managers.user_config_manager import (
     ConfigManager as UserConfigManager
 )
@@ -75,6 +78,11 @@ class RepeaterRuntime:
         self.prompt_manager = PromptManager()
         self.user_config_manager: UserConfigManager = UserConfigManager()
         self.program_data_manager: ProgramDataManager = ProgramDataManager()
+        self.context_loader = ContextLoader(
+            config=self.user_config_manager,
+            prompt=self.prompt_manager,
+            context=self.context_manager,
+        )
 
     @init_list.append
     @print_init_runtime("Models Manager")
