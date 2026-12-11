@@ -37,7 +37,7 @@ async def render_prompt(
     
     server = RepeaterMain.get_now_server()
     runtime = server.runtime
-    context_loader = server.core.get_context_loader()
+    context_loader = server.core.runtime.context_loader
     user_config = await runtime.user_config_manager.load(user_id)
     global_config = ConfigManager.get_configs()
     if model_id is None:
