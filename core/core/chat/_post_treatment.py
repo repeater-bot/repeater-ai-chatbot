@@ -22,8 +22,7 @@ from ...user_data_managers.context import (
 )
 from ...global_config_manager import ConfigManager
 from ...assist_struct import (
-    Response,
-    CrossUserDataRouting
+    Response
 )
 from ...special_exception import HTTPException
 from ...request_log import (
@@ -32,7 +31,6 @@ from ...request_log import (
 from ...template_render import (
     TemplateParser
 )
-from ...runtime_container import RepeaterRuntime
 from ...status_map import (
     StatusStack
 )
@@ -42,12 +40,12 @@ from ...request_log import (
 
 async def post_treatment(
     user_id: str,
+    save_to_user_id: str,
     active_context_branch_id: str,
     template_parser: TemplateParser,
     responses: MultiResponse,
     context_loader: ContextLoader,
     enable_assistant_template: bool,
-    cross_user_data_routing: CrossUserDataRouting[str],
     task_status_stack: StatusStack[str],
     request_log_manager: RequestLogManager,
     extra_template_fields: dict[str, Any] | None = None,
@@ -60,7 +58,6 @@ async def post_treatment(
 ) -> Response:
     with task_status_stack.enter("PostProcessing"):
         # 补充调用日志的时间信息
-        saved_user_id = cross_user_data_routing.context.save_to_user_id
         if extra_template_fields is None:
             extra_template_fields = {}
         
@@ -98,10 +95,10 @@ async def post_treatment(
                 new_context.last_content = content_unit
         
         with task_status_stack.enter("Saving Context"):
-            if cross_user_data_routing.context.save_to_user_id == user_id:
+            if save_to_user_id == user_id:
                 historical_context = responses.historical_context
             else:
-                historical_context = await context_loader.load_context(saved_user_id)
+                historical_context = await context_loader.load_context(save_to_user_id)
                 if user_input is not None:
                     historical_context.append(user_input)
 
@@ -115,7 +112,7 @@ async def post_treatment(
                         saved_context.extend(new_context)
                     logger.info(
                         "Saving new context...",
-                        user_id = saved_user_id,
+                        user_id = save_to_user_id,
                     )
                 else:
                     saved_context = historical_context
@@ -123,16 +120,16 @@ async def post_treatment(
                         saved_context.extend(new_context)
                     logger.info(
                         "Saving context...",
-                        user_id = saved_user_id,
+                        user_id = save_to_user_id,
                     )
                 await context_loader.save(
-                    user_id = saved_user_id,
+                    user_id = save_to_user_id,
                     branch_id = active_context_branch_id,
                     context = saved_context,
                     reduce_to_text = save_only_text,
                 )
             else:
-                logger.warning("Context not saved", user_id = saved_user_id)
+                logger.warning("Context not saved", user_id = save_to_user_id)
 
         # 记录任务结束时间
         for response in responses:
@@ -143,7 +140,7 @@ async def post_treatment(
             await request_log_manager.add_multi_request_log(responses.request_logs())
 
         # 记录API调用成功
-        logger.success(f"Task Finished!", user_id = saved_user_id)
+        logger.success(f"Task Finished!", user_id = save_to_user_id)
 
         # 返回模型输出内容
         with task_status_stack.enter("Returning response"):

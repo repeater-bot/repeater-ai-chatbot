@@ -24,7 +24,7 @@ async def get_context_length(
     server = RepeaterMain.get_now_server()
 
     # 从chat.context_manager中加载用户ID为user_id的上下文
-    context_loader = server.core.get_context_loader()
+    context_loader = server.core.runtime.context_loader
     context = await context_loader.load_context(user_id, branch_id = branch_id)
 
     if branch_id is None:

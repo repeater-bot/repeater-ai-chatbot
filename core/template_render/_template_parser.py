@@ -4,12 +4,12 @@ import random
 import secrets
 import hashlib
 import numpy as np
-
 from ..global_config_manager import GlobalConfigs
 from ..user_data_managers.user_config_manager import UserConfigs
 from ..assist_struct import RequestUserInfo
 from .._info import __version__
 from ..clients.model_info import ModelInfo
+from ..clients.static_resources_client import StaticResourcesClient
 from jinja2 import Template
 from ..auxiliary.text import (
     escape_string
@@ -36,11 +36,13 @@ from ..clients.directives import (
 class TemplateParser:
     def __init__(
             self,
+            static_client: StaticResourcesClient,
             model: ModelInfo | None = None,
             user_info: RequestUserInfo | None = None,
             global_config: GlobalConfigs | None = None,
             user_config: UserConfigs | None = None,
         ):
+        self._static_client = static_client
         self._model = model or ModelInfo()
         self._user_info = user_info or RequestUserInfo()
         self._global_config = global_config or GlobalConfigs()
@@ -242,7 +244,8 @@ class TemplateParser:
         directives = load_prompt_directive_from_config(
             base_type,
             self._user_config,
-            self._global_config
+            self._global_config,
+            static_client = self._static_client
         )
         async for directive in directives:
             yield await self.render_ex(

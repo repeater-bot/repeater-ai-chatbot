@@ -2,6 +2,7 @@ from ._core import Core
 from ._check_rul import check_rul
 from ._empty_async_context_manager import EmptyAsyncContextManager
 from ._get_context import get_context
+from ._get_model import get_model
 from ._make_context import make_context
 from ._make_request import make_request
 from ._merge_configs import merge_configs
@@ -18,6 +19,7 @@ __all__ = [
     "check_rul",
     "EmptyAsyncContextManager",
     "get_context",
+    "get_model",
     "make_context",
     "make_request",
     "merge_configs",

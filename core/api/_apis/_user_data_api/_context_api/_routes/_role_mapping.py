@@ -25,7 +25,7 @@ async def role_mapping(
     """
     server = RepeaterMain.get_now_server()
 
-    context_loader = server.core.get_context_loader()
+    context_loader = server.core.runtime.context_loader
     context = await context_loader.load_context(user_id)
 
     context.role_map(role_map)

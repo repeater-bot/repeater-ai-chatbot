@@ -24,7 +24,7 @@ async def set_context(
     server = RepeaterMain.get_now_server()
 
     # 从chat.context_manager中加载用户ID为user_id的上下文
-    context_loader = server.core.get_context_loader()
+    context_loader = server.core.runtime.context_loader
     ctx = Context(
         context_list = context
     )

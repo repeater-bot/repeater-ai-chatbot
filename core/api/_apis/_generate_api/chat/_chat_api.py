@@ -15,7 +15,7 @@ from fastapi import (
     Request,
 )
 
-from core.user_data_managers.context.objects._content_unit import ContentUnit
+from .....user_data_managers.context import ContentUnit
 from .....special_exception import (
     HTTPException
 )
@@ -43,6 +43,7 @@ async def chat_endpoint(
         user_id = user_id,
         task_id = task_id,
         context_branch_id = request.context_branch_id,
+        prompt_branch_id = request.prompt_branch_id,
         message = request.message,
         suffix = request.suffix,
         echo = request.echo,

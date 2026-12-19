@@ -1,6 +1,7 @@
 from ._load_prompt_directives import load_prompt_directive
 from ...user_data_managers.user_config_manager import UserConfigs
 from ...global_config_manager import GlobalConfigs
+from ...clients.static_resources_client import StaticResourcesClient
 from typing import AsyncGenerator, Generator, Iterable
 
 def match_directive_type(
@@ -31,10 +32,12 @@ def prompt_directive_from_config(
 async def load_prompt_directive_from_config(
     base_type: Iterable[str],
     user_configs: UserConfigs,
-    global_configs: GlobalConfigs
+    global_configs: GlobalConfigs,
+    static_client: StaticResourcesClient
 ) -> AsyncGenerator[str, None]:
     for directive_type, directive_name in prompt_directive_from_config(base_type, user_configs, global_configs):
         yield await load_prompt_directive(
             directive_type,
-            directive_name
+            directive_name,
+            static_client = static_client
         )

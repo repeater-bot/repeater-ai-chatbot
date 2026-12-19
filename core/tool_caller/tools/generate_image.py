@@ -2,6 +2,7 @@ from ..framework import ToolsCaller, ToolPackage, RuntimePackage
 from ...call_api.image import (
     ImagesResponse,
     UrlFile,
+    ImageTokenUsage
 )
 from pydantic import BaseModel, Field
 from ...core.image import (
@@ -41,6 +42,10 @@ class GenerateImage(ToolPackage):
             default_factory=list,
             description="The generated images as markdown."
         )
+        usage: ImageTokenUsage | None = Field(
+            default=None,
+            description="The usage of the image token."
+        )
 
     async def call(self, args: Params, runtime: RuntimePackage):
 
@@ -65,4 +70,5 @@ class GenerateImage(ToolPackage):
         return self.Result(
             images = [img.url for img in response.data],
             markdown_images = [f"![{args.brief_summary}]({img.url})" for img in response.data if img.url],
+            usage = response.usage,
         )
