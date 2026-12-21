@@ -14,7 +14,7 @@
   "args": null, // Optionally, the message data will be overwritten when args is present.
   "message_id": 0, // Message ID, which identifies the ID of the current message.
   "timeout": 2400, // Timeout for the request.
-  "output": true // Output the execution results synchronously to the real environment. (If False, it executes silently.)
+  "silent_execution": false // Controls whether a message is actually sent. When this parameter is true, the result of the command is returned to the tool, not sent.
 }
 ```
 
