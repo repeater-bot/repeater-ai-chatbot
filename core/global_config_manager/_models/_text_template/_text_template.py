@@ -13,5 +13,5 @@ class TextTemplateConfig(BaseModel):
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     time: TimeConfig = Field(default_factory=TimeConfig)
     default_user_profile: str = ""
-    request_statistics_template: str = "Total Tokens: {{request_log.total_tokens}} | Input: {{request_log.prompt_tokens}} | Output: {{request_log.completion_tokens}}"
+    request_statistics_template: str = "Total Tokens: {{request_logs | map(attribute=\"total_tokens\") | sum}} | Input: {{request_logs | map(attribute=\"prompt_tokens\") | sum}} | Output: {{request_log | map(attribute=\"completion_tokens\") | sum}}"
     enable: EnableTemplateConfig = Field(default_factory=EnableTemplateConfig)

@@ -50,8 +50,8 @@ async def render_prompt(
         branch_id = branch_id,
         static_resources_client = runtime.static_resources_client,
         template_parser = await server.core.get_template_parser(
-            user_config = user_config,
-            global_config = global_config,
+            user_configs = user_config,
+            global_configs = global_config,
             model = model,
             user_info = RequestUserInfo(
                 username = username,

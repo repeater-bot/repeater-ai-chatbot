@@ -20,7 +20,6 @@ from ...user_data_managers.context import (
     ContentUnit,
     TextBlock,
 )
-from ...global_config_manager import ConfigManager
 from ...assist_struct import (
     Response
 )
@@ -154,12 +153,13 @@ async def post_treatment(
             output.finish_reason_code = last_response.finish_reason.value if isinstance(last_response.finish_reason, FinishReason) else last_response.finish_reason
             output.request_log = responses.request_logs()
 
-            if ConfigManager.get_configs().text_template.enable.request_statistics_template:
+            if request_statistics_template:
                 output.request_statistics = await template_parser.render_ex(
                     request_statistics_template,
                     user_id,
-                    request_log = responses[-1].request_log,
-                    **extra_template_fields
+                    last_request_log = output.request_log[-1] if output.request_log else None,
+                    request_logs = output.request_log,
+                    **(extra_template_fields or {}),
                 )
 
             return output

@@ -38,6 +38,10 @@ class UserConfigs(BaseModel):
     presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     reasoning_effort: ReasoningEffort | None = None
     send_user_id: bool | None = None
+    max_compact_tokens: int | None = Field(default=None, ge = 0)
+    compact_save_memory_prompt: str | None = None
+    compact_sync_memory_prompt: str | None = None
+    compact_new_branch_template: str | None = None
     extra_bodys: dict[str, Any] | None = None
 
     # Generate Loop

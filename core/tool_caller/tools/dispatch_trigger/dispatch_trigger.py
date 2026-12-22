@@ -14,7 +14,7 @@ class DispatchTrigger(ToolPackage):
         args: str | None = Field(default=None, description="Optionally, the message data will be overwritten when args is present.")
         message_id: int = Field(default=0, description="Message ID, which identifies the ID of the current message.")
         timeout: int = Field(default=2400, description="Timeout for the request.")
-        silent_execution: bool = Field(default=True, description="Controls whether a message is actually sent. When this parameter is true, the result of the command is returned to the tool, not sent.")
+        silent_execution: bool = Field(default=False, description="Controls whether a message is actually sent. When this parameter is true, the result of the command is returned to the tool, not sent.")
     
     name = "dispatch_trigger_execute"
     description = (

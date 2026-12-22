@@ -21,6 +21,10 @@ class ModelConfig(BaseModel):
     default_fim_echo: bool | None = None
     default_reasoning_effort: ReasoningEffort | None = None
     default_service_tier: ServiceTier | None = None
+    max_compact_tokens: int | None = Field(default=None, ge = 0)
+    compact_save_memory_prompt: str = "System Notice: writes content to Workspace memory."
+    compact_sync_memory_prompt: str = "System Notice: synchronizes the memory content in the Workspace."
+    compact_new_branch_template: str = "compact_branch_{{now.isoformat()}}"
     logprobs: bool | None = None
     top_logprobs: int | None = Field(default=None, ge = 0)
     stream: bool = True

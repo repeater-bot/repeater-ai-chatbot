@@ -5,6 +5,9 @@ import asyncio
 from pathlib import Path
 from typing import (
     AsyncGenerator,
+    overload,
+    Protocol,
+    Literal,
     Any,
 )
 
@@ -50,6 +53,35 @@ from ...template_render import (
 from ...runtime_container import RepeaterRuntime
 from ._chat import Chat
 
+class ChatProtocol(Protocol):
+    fastapi_request: FastAPI_Request
+    message: str | None
+    user_id: str
+    context_branch_id: str | None = None
+    prompt_branch_id: str | None = None
+    task_id: str | uuid.UUID | None = None
+    suffix: str | None = None
+    echo: bool | None = None
+    fim_mode: bool = False
+    user_configs: UserConfigs | None = None
+    history_messages: list[ContentUnit] | None = None
+    history_msg_role_map: dict[ContentRole, ContentRole | None] | None = None
+    user_info: RequestUserInfo = RequestUserInfo()
+    role: ContentRole = ContentRole.USER
+    assistant_role: ContentRole = ContentRole.ASSISTANT
+    role_name:  str | None = ""
+    extra_template_fields: dict[str, Any] | None = None
+    temporary_prompt: str | None = None
+    additional_data: AdditionalData | None = None
+    model_id: str | list[str] | None = None
+    thinking: bool | None = None
+    load_prompt: bool | None = None
+    save_context: bool | None = None
+    save_new_only: bool | None = None
+    cross_user_data_routing: CrossUserDataRouting[str | None] | None = None
+    allowed_tool_calls: set[str] | None = None
+    extra_bodys: dict[str, Any] | None = None
+
 class Core:
     # region > init
     def __init__(self, runtime: RepeaterRuntime, max_concurrency: int | None = None):
@@ -87,12 +119,18 @@ class Core:
     # endregion
     
     # region > nickname mapping
-    async def nickname_mapping(self, user_id: str, user_info: RequestUserInfo, global_configs: GlobalConfigs) -> RequestUserInfo:
+    async def nickname_mapping(
+            self,
+            user_id: str,
+            user_info: RequestUserInfo,
+            global_configs: GlobalConfigs
+        ) -> RequestUserInfo:
         """
         用户昵称映射
 
         :param user_id: 用户ID
         :param user_info: 用户信息
+        :param global_configs: 全局配置
         :return: 昵称
         """
         user_nickname_mapping_file_path = Path(global_configs.user_nickname_mapping.file_path)
@@ -142,8 +180,8 @@ class Core:
     # region > get_template_parser
     async def get_template_parser(
         self,
-        user_config: UserConfigs,
-        global_config: GlobalConfigs,
+        user_configs: UserConfigs,
+        global_configs: GlobalConfigs,
         static_client: StaticResourcesClient,
         model: ModelInfo | None = None,
         user_info: RequestUserInfo | None = None,
@@ -158,9 +196,9 @@ class Core:
         :return: 模板解析器
         """
         if model is None:
-            model_id = user_config.model_id
+            model_id = user_configs.model_id
             if model_id is None:
-                model_id = global_config.model_api.default_model_id
+                model_id = global_configs.model_api.default_model_id
             model = await self.runtime.model_info_client.get_random_model(
                 model_id = model_id,
             )
@@ -168,8 +206,8 @@ class Core:
         template_parser = TemplateParser(
             model = model,
             user_info = user_info,
-            global_config = global_config,
-            user_config = user_config,
+            global_config = global_configs,
+            user_config = user_configs,
             static_client = static_client,
         )
         return template_parser
@@ -194,9 +232,77 @@ class Core:
             task_id: uuid.UUID,
             message: str,
         ) -> None:
-        pass
+        raise NotImplementedError("Not implemented yet")
 
     # region > Chat
+    @overload
+    async def chat(
+            self,
+            fastapi_request: FastAPI_Request,
+            message: str | None,
+            user_id: str,
+            context_branch_id: str | None = None,
+            prompt_branch_id: str | None = None,
+            task_id: str | uuid.UUID | None = None,
+            suffix: str | None = None,
+            echo: bool | None = None,
+            fim_mode: bool = False,
+            user_configs: UserConfigs | None = None,
+            history_messages: list[ContentUnit] | None = None,
+            history_msg_role_map: dict[ContentRole, ContentRole | None] | None = None,
+            user_info: RequestUserInfo = RequestUserInfo(),
+            role: ContentRole = ContentRole.USER,
+            assistant_role: ContentRole = ContentRole.ASSISTANT,
+            role_name:  str | None = "",
+            extra_template_fields: dict[str, Any] | None = None,
+            temporary_prompt: str | None = None,
+            additional_data: AdditionalData | None = None,
+            model_id: str | list[str] | None = None,
+            thinking: bool | None = None,
+            load_prompt: bool | None = None,
+            save_context: bool | None = None,
+            save_new_only: bool | None = None,
+            cross_user_data_routing: CrossUserDataRouting[str | None] | None = None,
+            allowed_tool_calls: set[str] | None = None,
+            stream: Literal[False] = False,
+            extra_bodys: dict[str, Any] | None = None,
+        ) -> Response:
+        ...
+
+    @overload
+    async def chat(
+            self,
+            fastapi_request: FastAPI_Request,
+            message: str | None,
+            user_id: str,
+            context_branch_id: str | None = None,
+            prompt_branch_id: str | None = None,
+            task_id: str | uuid.UUID | None = None,
+            suffix: str | None = None,
+            echo: bool | None = None,
+            fim_mode: bool = False,
+            user_configs: UserConfigs | None = None,
+            history_messages: list[ContentUnit] | None = None,
+            history_msg_role_map: dict[ContentRole, ContentRole | None] | None = None,
+            user_info: RequestUserInfo = RequestUserInfo(),
+            role: ContentRole = ContentRole.USER,
+            assistant_role: ContentRole = ContentRole.ASSISTANT,
+            role_name:  str | None = "",
+            extra_template_fields: dict[str, Any] | None = None,
+            temporary_prompt: str | None = None,
+            additional_data: AdditionalData | None = None,
+            model_id: str | list[str] | None = None,
+            thinking: bool | None = None,
+            load_prompt: bool | None = None,
+            save_context: bool | None = None,
+            save_new_only: bool | None = None,
+            cross_user_data_routing: CrossUserDataRouting[str | None] | None = None,
+            allowed_tool_calls: set[str] | None = None,
+            stream: Literal[True] = True,
+            extra_bodys: dict[str, Any] | None = None,
+        ) -> AsyncGenerator[Delta | ContentUnit, None]:
+        ...
+
     async def chat(
             self,
             fastapi_request: FastAPI_Request,
@@ -272,6 +378,15 @@ class Core:
             task_id = uuid.uuid4()
         else:
             task_id = task_id
+
+        global_configs: GlobalConfigs = ConfigManager.get_configs()
+
+        template_parser = await self.get_template_parser(
+            user_configs = user_configs,
+            global_configs = global_configs,
+            static_client = self.runtime.static_resources_client,
+            user_info = user_info,
+        )
         
         chat = Chat(
             fastapi_request = fastapi_request,
@@ -279,6 +394,7 @@ class Core:
             namespace_locks = self.namespace_locks,
             runtime = self.runtime,
             user_configs = submit_user_configs,
+            global_configs = global_configs,
             stream_api_client = self.stream_client,
             no_stream_api_client = self.no_stream_client,
             context_branch_id = context_branch_id,
@@ -294,6 +410,7 @@ class Core:
             role_name = role_name,
             extra_template_fields = extra_template_fields,
             temporary_prompt = temporary_prompt,
+            template_parser = template_parser,
             additional_data = additional_data,
             model_id = model_id,
             thinking = thinking,
@@ -304,9 +421,80 @@ class Core:
             stream = stream,
         )
 
-        result = await chat.chat(
+        response = await chat.chat(
             message = message,
             suffix = suffix,
             extra_bodys = extra_bodys,
         )
+
+        result: Response | AsyncGenerator[Delta | ContentUnit, None]
+        if stream:
+            result = chat.get_chat_generator()
+        else:
+            result = response
+
+        # 上下文收缩逻辑
+        max_compact_tokens = user_configs.max_compact_tokens
+        if max_compact_tokens is None:
+            max_compact_tokens = global_configs.model.max_compact_tokens
+
+        if max_compact_tokens is not None:
+            compact_save_memory_prompt = user_configs.compact_save_memory_prompt
+            if compact_save_memory_prompt is None:
+                compact_save_memory_prompt = global_configs.model.compact_save_memory_prompt
+
+            compact_sync_memory_prompt = user_configs.compact_sync_memory_prompt
+            if compact_sync_memory_prompt is None:
+                compact_sync_memory_prompt = global_configs.model.compact_sync_memory_prompt
+
+            compact_new_branch_template = user_configs.compact_new_branch_template
+            if compact_new_branch_template is None:
+                compact_new_branch_template = global_configs.model.compact_new_branch_template
+
+            if (
+                response.request_log and
+                response.request_log[-1].total_tokens is not None and
+                response.request_log[-1].total_tokens > max_compact_tokens
+            ):
+                compact_response = await chat.chat(
+                    compact_save_memory_prompt,
+                    suffix = suffix,
+                    extra_bodys = extra_bodys,
+                )
+                if response.context is not None and compact_response.context is not None:
+                    response.context.extend(compact_response.context)
+                if response.request_log is not None and compact_response.request_log is not None:
+                    response.request_log.extend(compact_response.request_log)
+
+                await self.runtime.context_manager.set_active_branch_id(
+                    user_id = user_id,
+                    branch_id = await template_parser.render_ex(
+                        text = compact_new_branch_template,
+                        user_id = user_id,
+                        response = response,
+                        compact_response = compact_response,
+                        max_compact_tokens = max_compact_tokens,
+                        compact_save_memory_prompt = compact_save_memory_prompt,
+                        compact_sync_memory_prompt = compact_sync_memory_prompt,
+                        compact_new_branch_template = compact_new_branch_template,
+                    )
+                )
+                sync_response = await chat.chat(
+                    compact_sync_memory_prompt,
+                    suffix = suffix,
+                    extra_bodys = extra_bodys,
+                )
+                if response.context is not None and sync_response.context is not None:
+                    response.context.extend(sync_response.context)
+                if response.request_log is not None and sync_response.request_log is not None:
+                    response.request_log.extend(sync_response.request_log)
+
+                if response.request_statistics:
+                    response.request_statistics = await template_parser.render_ex(
+                        text = chat.request_statistics_template,
+                        user_id = user_id,
+                        last_request_log = response.request_log[-1] if response.request_log else None,
+                        request_logs = response.request_log,
+                        **(extra_template_fields or {}),
+                    )
         return result

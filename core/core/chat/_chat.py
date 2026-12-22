@@ -84,6 +84,8 @@ class Chat:
             user_configs: UserConfigs,
             stream_api_client: StreamClient,
             no_stream_api_client: NoStreamClient,
+            template_parser: TemplateParser,
+            global_configs: GlobalConfigs | None = None,
             context_branch_id: str | None = None,
             prompt_branch_id: str | None = None,
             echo: bool | None = None,
@@ -137,7 +139,7 @@ class Chat:
         :param allowed_tool_calls: Allowed tool calls.
         :param stream: Whether to stream.
         """
-        self.global_configs: GlobalConfigs = ConfigManager.get_configs()
+        self.global_configs: GlobalConfigs = global_configs or ConfigManager.get_configs()
         self.fastapi_request = fastapi_request
         self.user_id = user_id
         self.namespace_locks = namespace_locks
@@ -157,6 +159,7 @@ class Chat:
         self.role_name = role_name
         self.extra_template_fields = extra_template_fields
         self.temporary_prompt = temporary_prompt
+        self.template_parser = template_parser
         self.additional_data = additional_data
         self.model_id = model_id
         self.thinking = thinking
@@ -316,86 +319,6 @@ class Chat:
                 detail = "Error: The streaming response feature is turned off in the server configuration.",
             )
     # endregion
-    
-    # region > nickname mapping
-    async def nickname_mapping(
-        self,
-        user_id: str,
-        user_info: RequestUserInfo,
-        global_configs: GlobalConfigs
-    ) -> RequestUserInfo:
-        """
-        用户昵称映射
-
-        :param user_id: 用户ID
-        :param user_info: 用户信息
-        :param global_configs: 全局配置
-        :return: 昵称
-        """
-        user_nickname_mapping_file_path = Path(global_configs.user_nickname_mapping.file_path)
-        if not user_nickname_mapping_file_path.exists():
-            return user_info
-        async with aiofiles.open(user_nickname_mapping_file_path, "rb") as f:
-            fdata = await f.read()
-            try:
-                nickname_mapping = orjson.loads(fdata)
-            except orjson.JSONDecodeError:
-                logger.warning(
-                    "Failed to decode nickname mapping file [{user_nickname_mapping_file_path}]",
-                    user_id = user_id,
-                    user_nickname_mapping_file_path = user_nickname_mapping_file_path
-                )
-                nickname_mapping = {}
-        
-        output = user_info
-        if user_info.nickname in nickname_mapping:
-            logger.info("User Name [{user_name}] -> [{to_nickname}]", user_id=user_id, user_name = user_info.nickname, to_nickname = nickname_mapping[user_info.nickname])
-            output.nickname = nickname_mapping[user_info.nickname]
-        elif user_info.username in nickname_mapping:
-            logger.info("User Name [{user_name}] -> [{to_nickname}]", user_id=user_id, user_name = user_info.username, to_nickname = nickname_mapping[user_info.username])
-            output.username  = nickname_mapping[user_info.username]
-        elif user_id in nickname_mapping:
-            logger.info("User Name [{user_id}](ID) -> [{to_nickname}]", user_id=user_id, to_nickname = nickname_mapping[user_id])
-            output.username = nickname_mapping[user_id]
-        
-        return output
-    # endregion
-
-    # region > get_template_parser
-    async def get_template_parser(
-        self,
-        user_config: UserConfigs,
-        global_config: GlobalConfigs,
-        static_client: StaticResourcesClient,
-        model: ModelInfo | None = None,
-        user_info: RequestUserInfo | None = None,
-    ) -> TemplateParser:
-        """
-        获取模板解析器
-
-        :param user_config: 用户配置
-        :param global_config: 全局配置
-        :param model: 模型信息
-        :param user_info: 用户信息
-        :return: 模板解析器
-        """
-        if model is None:
-            model_id = user_config.model_id
-            if model_id is None:
-                model_id = global_config.model_api.default_model_id
-            model = await self.runtime.model_info_client.get_random_model(
-                model_id = model_id,
-            )
-        
-        template_parser = TemplateParser(
-            model = model,
-            user_info = user_info,
-            global_config = global_config,
-            user_config = user_config,
-            static_client = static_client,
-        )
-        return template_parser
-    # endregion
 
     # region > processing context
     async def processing_context(
@@ -549,6 +472,12 @@ class Chat:
         await self._last_turn_inject_messages.put(
             message
         )
+
+    # region > Chat Generator
+    def get_chat_generator(
+        self,
+    ) -> AsyncGenerator[Delta | ContentUnit, None]:
+        return self.model_caller.generator()
     
     # region > Chat
     async def chat(
@@ -556,7 +485,7 @@ class Chat:
             message: str | None,
             suffix: str | None = None,
             extra_bodys: dict[str, Any] | None = None,
-        ) -> Response | AsyncGenerator[Delta | ContentUnit, None]:
+        ) -> Response:
         """
         与模型对话
 
@@ -643,35 +572,13 @@ class Chat:
                             )
                         # endregion
 
-                        # region [Getting model info]
-                        with task_status_stack.enter("Mapping user name"):
-                            # 进行用户名映射
-                            user_info = await self.nickname_mapping(
-                                user_id = self.user_id,
-                                user_info = self.user_info,
-                                global_configs = self.global_configs
-                            )
-                        # endregion
-
-                        # region [Getting template parser]
-                        with task_status_stack.enter("Getting template parser"):
-                            # 获取变量展开器以展开变量内容
-                            template_parser = await self.get_template_parser(
-                                user_config = self.user_configs,
-                                global_config = self.global_configs,
-                                model = model,
-                                user_info = user_info,
-                                static_client = self.runtime.static_resources_client
-                            )
-                        # endregion
-
                         # region [Processing context]
                         with task_status_stack.enter("Processing context"):
                             submit_context, user_input, suffix = await self.processing_context(
                                 message = message,
                                 configs = self.user_configs,
                                 ctx_data_manager = ctx_data_manager,
-                                template_parser = template_parser,
+                                template_parser = self.template_parser,
                                 task_status_stack = task_status_stack,
                                 suffix = suffix,
                                 extra_template_fields = extra_template_fields,
@@ -756,7 +663,7 @@ class Chat:
                                     active_context_branch_id = context_branch_id,
                                     output = output,
                                     responses = model_responses,
-                                    template_parser = template_parser,
+                                    template_parser = self.template_parser,
                                     user_input = user_input,
                                     save_context = self.save_context if not self.fim_mode else False,
                                     save_new_only = self.save_new_only,
@@ -768,13 +675,8 @@ class Chat:
                                     save_only_text = self.save_only_text,
                                 )
                             
-                            task = asyncio.create_task(submit())
-
-                            if self.stream:
-                                return self.model_caller.generator()
-                            else:
-                                await task
-                                return output
+                            await submit()
+                            return output
                         except CallAPIException as e:
                             traceback_info = traceback.format_exc()
                             logger.exception(
