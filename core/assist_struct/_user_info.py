@@ -3,6 +3,8 @@ from pydantic import BaseModel, ConfigDict
 class RequestUserInfo(BaseModel):
     model_config = ConfigDict(
         validate_assignment=True,
+        frozen = True
+        
     )
 
     username: str | None = None

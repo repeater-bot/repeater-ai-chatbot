@@ -379,6 +379,15 @@ class Chat:
         return submit_context, user_input, suffix
     # endregion
 
+    def make_ctx_data_manager(self) -> ContextDataManager:
+        ctx_data_manager = ContextDataManager(
+            user_id = self.user_id,
+            context_branch_id = self.context_branch_id,
+            prompt_branch_id = self.prompt_branch_id,
+            context_loader = self.context_loader,
+        )
+        return ctx_data_manager
+
     # region > make request object
     def make_request_object(
         self,
@@ -485,6 +494,7 @@ class Chat:
             message: str | None,
             suffix: str | None = None,
             extra_bodys: dict[str, Any] | None = None,
+            ctx_data_manager: ContextDataManager | None = None
         ) -> Response:
         """
         与模型对话
@@ -506,12 +516,8 @@ class Chat:
             )
 
             # region [Getting Context Loader]
-            ctx_data_manager = ContextDataManager(
-                user_id = self.user_id,
-                context_branch_id = self.context_branch_id,
-                prompt_branch_id = self.prompt_branch_id,
-                context_loader = self.context_loader,
-            )
+            if ctx_data_manager is None:
+                ctx_data_manager = self.make_ctx_data_manager()
             await ctx_data_manager.enter()
             context_branch_id = await ctx_data_manager.get_active_branch_id()
             # endregion

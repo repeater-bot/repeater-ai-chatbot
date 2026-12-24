@@ -42,6 +42,7 @@ class ContextDataManager:
         self._context_save_branch_id: str | None = context_branch_id
         self._prompt_load_branch_id: str | None = prompt_branch_id
         self.cross_user_data_routing = cross_user_data_routing
+        self._entered: bool = False
 
     @property
     def context_load_branch_id(self) -> str | None:
@@ -80,6 +81,9 @@ class ContextDataManager:
         """
         初始化并锁定分支
         """
+        if self._entered:
+            return
+        
         # 填充跨用户数据路由
         if self.cross_user_data_routing is not None:
             self._context_load_user_id = self.cross_user_data_routing.context.load_from_user_id
@@ -100,12 +104,18 @@ class ContextDataManager:
             # 填充提示词加载默认分支
             if self._prompt_load_branch_id is None:
                 self._prompt_load_branch_id = prompt_active_branch_id
+        
+        self._entered = True
+
+    async def exit(self) -> None:
+        self._entered = False
 
     async def __aenter__(self) -> "ContextDataManager":
         await self.enter()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.exit()
         pass
 
     async def load_context(

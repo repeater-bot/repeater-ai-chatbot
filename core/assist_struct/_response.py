@@ -19,4 +19,6 @@ class Response(BaseModel):
     finish_reason_code: str | None = None
     request_log: list[RequestLog] | None = None
     request_statistics: str | None = None
+    branch_id: str | None = None
+    compact_new_branch: str | None = None
     status: int = 200
