@@ -69,11 +69,15 @@ class ModelRequester:
         failed_times: int = 0
         while True:
             try:
-                delta = await asyncio.wait_for(self._stream_chunk_queue.get(), 10)
+                delta = await asyncio.wait_for(
+                    fut = self._stream_chunk_queue.get(),
+                    timeout = 10
+                )
             except asyncio.TimeoutError:
                 failed_times += 1
                 if failed_times > 5:
                     break
+                continue
             if delta is None:
                 break
             yield delta
