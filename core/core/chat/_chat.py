@@ -379,10 +379,12 @@ class Chat:
         return submit_context, user_input, suffix
     # endregion
 
-    def make_ctx_data_manager(self) -> ContextDataManager:
+    def make_ctx_data_manager(self, context_branch_id: str | None = None) -> ContextDataManager:
+        if context_branch_id is None:
+            context_branch_id = self.context_branch_id
         ctx_data_manager = ContextDataManager(
             user_id = self.user_id,
-            context_branch_id = self.context_branch_id,
+            context_branch_id = context_branch_id,
             prompt_branch_id = self.prompt_branch_id,
             context_loader = self.context_loader,
         )

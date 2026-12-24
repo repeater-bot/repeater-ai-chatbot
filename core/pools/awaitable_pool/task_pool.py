@@ -17,6 +17,60 @@ class TaskPool:
         self._tasks: dict[str, dict[str, asyncio.Task]] = {}
         self._pool_locks: AsyncLockPool = AsyncLockPool()
     
+    async def _run_task(
+            self,
+            user_id: str,
+            task_id: str,
+            coro: Coroutine[None, None, T],
+            semaphore: asyncio.Semaphore
+        ) -> T:
+        try:
+            return await coro
+        finally:
+            semaphore.release()
+            async with await self._pool_locks.get_lock(user_id):
+                tasks = self._tasks.get(user_id)
+                if tasks is not None:
+                    if tasks.get(task_id) is asyncio.current_task():
+                        tasks.pop(task_id, None)
+                    if not tasks:
+                        del self._tasks[user_id]
+
+    async def start_task(
+            self,
+            user_id: str,
+            task_id: str,
+            coro: Coroutine[None, None, T]
+        ) -> asyncio.Task[T]:
+        """提交任务到任务池，并立即返回任务对象"""
+        semaphore = self._semaphore
+        try:
+            await semaphore.acquire()
+        except BaseException:
+            coro.close()
+            raise
+        task: asyncio.Task[T] | None = None
+        try:
+            async with await self._pool_locks.get_lock(user_id):
+                if user_id not in self._tasks:
+                    self._tasks[user_id] = {}
+                task = asyncio.create_task(self._run_task(
+                    user_id = user_id,
+                    task_id = task_id,
+                    coro = coro,
+                    semaphore = semaphore
+                ))
+                self._tasks[user_id][task_id] = task
+            await asyncio.sleep(0)
+            return task
+        except BaseException:
+            if task is None:
+                semaphore.release()
+            else:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions = True)
+            raise
+
     async def run_task(
             self,
             user_id: str,
@@ -24,22 +78,12 @@ class TaskPool:
             coro: Coroutine[None, None, T]
         ) -> T:
         """提交任务到任务池，并等待返回结果"""
-        async with self._semaphore:  # 控制并发数
-            task: asyncio.Task[T] = asyncio.create_task(coro)
-            async with await self._pool_locks.get_lock(user_id):
-                if user_id not in self._tasks:
-                    self._tasks[user_id] = {}
-                self._tasks[user_id][task_id] = task
-            
-            try:
-                return await task
-            finally:
-                async with await self._pool_locks.get_lock(user_id):
-                    if user_id in self._tasks:
-                        tasks = self._tasks[user_id]
-                        tasks.pop(task_id, None)
-                        if not tasks:
-                            del self._tasks[user_id]
+        task = await self.start_task(
+            user_id = user_id,
+            task_id = task_id,
+            coro = coro
+        )
+        return await task
             
     
     async def cancel_tasks(self, user_id: str):
@@ -48,7 +92,7 @@ class TaskPool:
             cancel_count = 0
             if user_id in self._tasks:
                 tasks = self._tasks[user_id]
-                for task_id, task in tasks.items():
+                for task_id, task in list(tasks.items()):
                     if task.cancel():
                         cancel_count += 1
                         tasks.pop(task_id, None)

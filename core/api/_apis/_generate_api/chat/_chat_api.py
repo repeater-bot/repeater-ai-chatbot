@@ -15,7 +15,6 @@ from fastapi import (
     Request,
 )
 
-from .....user_data_managers.context import ContentUnit
 from .....special_exception import (
     HTTPException
 )
@@ -24,8 +23,6 @@ from .....core.chat import (
     StreamUnit
 )
 from .....repeater_main import RepeaterMain
-from .....assist_struct import Response
-from .....call_api.completions_api import Delta
 from ._router import chat_router
 from ._requests import (
     ChatRequest
@@ -73,11 +70,7 @@ async def chat_endpoint(
         extra_bodys = request.extra_bodys
     )
     try:
-        result = await server.runtime.chat_task_pool.run_task(
-            user_id = user_id,
-            task_id = str(task_id),
-            coro = chat_coroutine
-        )
+        result = await chat_coroutine
     except asyncio.CancelledError:
         raise HTTPException(
             detail = "Chat Completion Task Cancelled or System Abnormal Shutdown.",
@@ -91,7 +84,13 @@ async def chat_endpoint(
 
         return StreamingResponse(generator_wrapper(result.get_stream()), media_type="application/x-ndjson")
     else:
-        response = await result.get_response()
+        try:
+            response = await result.get_response()
+        except asyncio.CancelledError:
+            raise HTTPException(
+                detail = "Chat Completion Task Cancelled or System Abnormal Shutdown.",
+                status_code = 409 # Conflict
+            )
         return ORJSONResponse(
             content = (
                 response.model_dump(

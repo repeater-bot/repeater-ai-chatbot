@@ -80,6 +80,7 @@ class ModelRequester:
                 continue
             if delta is None:
                 break
+            failed_times = 0
             yield delta
     
     def set_last_turn_inject_message_callback(self, callback: Callable[[], str | None | Awaitable[str | None]]):
@@ -264,7 +265,8 @@ class ModelRequester:
         finally:
             self._running = False
             request.remove_reasoning_prompt = remove_reasoning_prompt
-    
+            self._stream_chunk_queue.put_nowait(None)
+
     async def _send_request(
         self,
         user_id: str,

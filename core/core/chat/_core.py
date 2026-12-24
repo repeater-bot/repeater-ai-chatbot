@@ -116,18 +116,16 @@ class Core:
                 )
                 nickname_mapping = {}
         
-        output = user_info
         if user_info.nickname in nickname_mapping:
             logger.info("User Name [{user_name}] -> [{to_nickname}]", user_id=user_id, user_name = user_info.nickname, to_nickname = nickname_mapping[user_info.nickname])
-            output.nickname = nickname_mapping[user_info.nickname]
+            return user_info.model_copy(update = {"nickname": nickname_mapping[user_info.nickname]})
         elif user_info.username in nickname_mapping:
             logger.info("User Name [{user_name}] -> [{to_nickname}]", user_id=user_id, user_name = user_info.username, to_nickname = nickname_mapping[user_info.username])
-            output.username  = nickname_mapping[user_info.username]
+            return user_info.model_copy(update = {"username": nickname_mapping[user_info.username]})
         elif user_id in nickname_mapping:
             logger.info("User Name [{user_id}](ID) -> [{to_nickname}]", user_id=user_id, to_nickname = nickname_mapping[user_id])
-            output.username = nickname_mapping[user_id]
-        
-        return output
+            return user_info.model_copy(update = {"username": nickname_mapping[user_id]})
+        return user_info
     # endregion
 
     # region > get config
@@ -326,34 +324,40 @@ class Core:
             stream = stream,
         )
 
-        loop = asyncio.get_event_loop()
-        future: asyncio.Future[Response] = loop.create_future()
-        stream_queue: asyncio.Queue[StreamUnit] = asyncio.Queue()
-        compact: bool = False
+        loop = asyncio.get_running_loop()
+        response_future: asyncio.Future[Response] = loop.create_future()
+        stream_queue: asyncio.Queue[StreamUnit | None] = asyncio.Queue()
 
         # background task
-        asyncio.create_task(coro = self.submit(
-            chat = chat,
-            message = message,
+        await self.runtime.chat_task_pool.start_task(
             user_id = user_id,
-            user_configs = user_configs,
-            global_configs = global_configs,
-            template_parser = template_parser,
-            response_future = future,
-            suffix = suffix,
-            stream_queue = stream_queue,
-            extra_template_fields = extra_template_fields,
-            extra_bodys = extra_bodys,
-        ))
+            task_id = str(task_id),
+            coro = self.submit(
+                chat = chat,
+                message = message,
+                user_id = user_id,
+                user_configs = user_configs,
+                global_configs = global_configs,
+                template_parser = template_parser,
+                response_future = response_future,
+                suffix = suffix,
+                stream_queue = stream_queue,
+                extra_template_fields = extra_template_fields,
+                extra_bodys = extra_bodys,
+            )
+        )
 
-        async def output_stream(raw_stream: AsyncGenerator[Delta | ContentUnit, None]) -> AsyncGenerator[StreamUnit, None]:
-            nonlocal compact
-            async for raw in raw_stream:
-                yield await stream_queue.get()
+        async def output_stream() -> AsyncGenerator[StreamUnit, None]:
+            while True:
+                stream_unit = await stream_queue.get()
+                if stream_unit is None:
+                    break
+                yield stream_unit
+            await response_future
 
         result = ChatResult(
-            response = future,
-            stream = output_stream(raw_stream = chat.get_chat_generator())
+            response = response_future,
+            stream = output_stream()
         )
         return result
 
@@ -361,7 +365,7 @@ class Core:
         self,
         chat: Chat,
         context_data_manager: ContextDataManager,
-        stream_queue: asyncio.Queue[StreamUnit],
+        stream_queue: asyncio.Queue[StreamUnit | None],
     ) -> None:
         async for unit in chat.get_chat_generator():
             await stream_queue.put(
@@ -371,6 +375,46 @@ class Core:
                 )
             )
     
+    async def run_chat(
+        self,
+        chat: Chat,
+        message: str | None,
+        suffix: str | None,
+        extra_bodys: dict[str, Any] | None,
+        context_data_manager: ContextDataManager,
+        stream_queue: asyncio.Queue[StreamUnit | None],
+    ) -> Response:
+        chat_task = asyncio.create_task(
+            coro = chat.chat(
+                message = message,
+                suffix = suffix,
+                extra_bodys = extra_bodys,
+                ctx_data_manager = context_data_manager,
+            )
+        )
+        queue_task = asyncio.create_task(
+            coro = self.queue_stream(
+                chat = chat,
+                context_data_manager = context_data_manager,
+                stream_queue = stream_queue,
+            )
+        )
+        try:
+            await asyncio.gather(
+                chat_task,
+                queue_task,
+            )
+        except BaseException:
+            chat_task.cancel()
+            queue_task.cancel()
+            await asyncio.gather(
+                chat_task,
+                queue_task,
+                return_exceptions = True,
+            )
+            raise
+        return chat_task.result()
+
     async def submit(
         self,
         chat: Chat,
@@ -379,36 +423,25 @@ class Core:
         user_configs: UserConfigs,
         global_configs: GlobalConfigs,
         template_parser: TemplateParser,
-        stream_queue: asyncio.Queue[StreamUnit],
+        stream_queue: asyncio.Queue[StreamUnit | None],
         response_future: asyncio.Future[Response],
         suffix: str | None = None,
         extra_template_fields: dict[str, Any] | None = None,
         extra_bodys: dict[str, Any] | None = None,
     ) -> None:
+        ctx_data_manager = chat.make_ctx_data_manager()
+        new_ctx_data_manager: ContextDataManager | None = None
         try:
             # 发送消息
-            ctx_data_manager = chat.make_ctx_data_manager()
             await ctx_data_manager.enter()
-            chat_task = asyncio.create_task(
-                coro = chat.chat(
-                    message = message,
-                    suffix = suffix,
-                    extra_bodys = extra_bodys,
-                    ctx_data_manager = ctx_data_manager,
-                )
+            response = await self.run_chat(
+                chat = chat,
+                message = message,
+                suffix = suffix,
+                extra_bodys = extra_bodys,
+                context_data_manager = ctx_data_manager,
+                stream_queue = stream_queue,
             )
-            queue_task = asyncio.create_task(
-                coro = self.queue_stream(
-                    chat = chat,
-                    context_data_manager = ctx_data_manager,
-                    stream_queue = stream_queue,
-                )
-            )
-            await asyncio.gather(
-                chat_task,
-                queue_task,
-            )
-            response = chat_task.result()
 
             # 检查是否需要压缩
             compact_info = self.make_compact_info(
@@ -431,18 +464,23 @@ class Core:
                     extra_bodys = extra_bodys,
                 )
                 response.compact_new_branch = await new_ctx_data_manager.get_active_branch_id()
-                await ctx_data_manager.exit()
 
             # 将原始 Branch 信息填入 Response
-            branch_id = await ctx_data_manager.get_active_branch_id()
-            await ctx_data_manager.exit()
-            response.branch_id = branch_id
+            response.branch_id = await ctx_data_manager.get_active_branch_id()
         except BaseException as e:
             # 捕获异常并返回
-            response_future.set_exception(e)
-            return
-        # 返回结果
-        response_future.set_result(response)
+            if not response_future.done():
+                response_future.set_exception(e)
+        else:
+            if not response_future.done():
+                response_future.set_result(response)
+        finally:
+            try:
+                if new_ctx_data_manager is not None:
+                    await new_ctx_data_manager.exit()
+                await ctx_data_manager.exit()
+            finally:
+                stream_queue.put_nowait(None)
 
     @staticmethod
     def make_compact_info(
@@ -497,7 +535,7 @@ class Core:
         response: Response,
         compact_info: ChatCompactInfo,
         template_parser: TemplateParser,
-        stream_queue: asyncio.Queue[StreamUnit],
+        stream_queue: asyncio.Queue[StreamUnit | None],
         extra_template_fields: dict[str, Any] | None = None,
         extra_bodys: dict[str, Any] | None = None,
     ) -> ContextDataManager:
@@ -518,26 +556,14 @@ class Core:
         # 将数据存入记忆
         ctx_data_manager = chat.make_ctx_data_manager()
         async with ctx_data_manager:
-            compact_task = asyncio.create_task(
-                coro = chat.chat(
-                    message = compact_info.compact_save_memory_prompt,
-                    suffix = suffix,
-                    extra_bodys = extra_bodys,
-                    ctx_data_manager = ctx_data_manager,
-                )
+            compact_response = await self.run_chat(
+                chat = chat,
+                message = compact_info.compact_save_memory_prompt,
+                suffix = suffix,
+                extra_bodys = extra_bodys,
+                context_data_manager = ctx_data_manager,
+                stream_queue = stream_queue,
             )
-            queue_task = asyncio.create_task(
-                coro = self.queue_stream(
-                    chat = chat,
-                    context_data_manager = ctx_data_manager,
-                    stream_queue = stream_queue,
-                )
-            )
-            await asyncio.gather(
-                compact_task,
-                queue_task,
-            )
-            compact_response = compact_task.result()
 
         # 将响应结果拼接回 Response
         if response.context is not None and compact_response.context is not None:
@@ -563,44 +589,36 @@ class Core:
         )
 
         # 使用新分支同步记忆
-        new_ctx_data_manager = chat.make_ctx_data_manager()
+        new_ctx_data_manager = chat.make_ctx_data_manager(context_branch_id = branch_id)
         await new_ctx_data_manager.enter()
-        sync_task = asyncio.create_task(
-            coro = chat.chat(
+        try:
+            sync_response = await self.run_chat(
+                chat = chat,
                 message = compact_info.compact_sync_memory_prompt,
                 suffix = suffix,
                 extra_bodys = extra_bodys,
-                ctx_data_manager = new_ctx_data_manager,
-            )
-        )
-        queue_task = asyncio.create_task(
-            coro = self.queue_stream(
-                chat = chat,
-                context_data_manager = ctx_data_manager,
+                context_data_manager = new_ctx_data_manager,
                 stream_queue = stream_queue,
             )
-        )
-        await asyncio.gather(
-            sync_task,
-            queue_task,
-        )
-        sync_response = sync_task.result()
-        
-        # 将响应结果拼接回 Response
-        if response.context is not None and sync_response.context is not None:
-            response.context.extend(sync_response.context)
-        if response.request_log is not None and sync_response.request_log is not None:
-            response.request_log.extend(sync_response.request_log)
 
-        # 重新生成 request_statistics
-        if response.request_statistics:
-            response.request_statistics = await template_parser.render_ex(
-                text = chat.request_statistics_template,
-                user_id = user_id,
-                last_request_log = response.request_log[-1] if response.request_log else None,
-                request_logs = response.request_log,
-                **(extra_template_fields or {}),
-            )
+            # 将响应结果拼接回 Response
+            if response.context is not None and sync_response.context is not None:
+                response.context.extend(sync_response.context)
+            if response.request_log is not None and sync_response.request_log is not None:
+                response.request_log.extend(sync_response.request_log)
+
+            # 重新生成 request_statistics
+            if response.request_statistics:
+                response.request_statistics = await template_parser.render_ex(
+                    text = chat.request_statistics_template,
+                    user_id = user_id,
+                    last_request_log = response.request_log[-1] if response.request_log else None,
+                    request_logs = response.request_log,
+                    **(extra_template_fields or {}),
+                )
+        except BaseException:
+            await new_ctx_data_manager.exit()
+            raise
 
         # 返回未解锁的数据管理器
         return new_ctx_data_manager
