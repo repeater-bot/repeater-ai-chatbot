@@ -582,12 +582,6 @@ class Core:
             compact_sync_memory_prompt = compact_info.compact_sync_memory_prompt,
             compact_new_branch_template = compact_info.compact_new_branch_template,
         )
-        # 应用新分支
-        await self.runtime.context_manager.set_active_branch_id(
-            user_id = user_id,
-            branch_id = branch_id
-        )
-
         # 使用新分支同步记忆
         new_ctx_data_manager = chat.make_ctx_data_manager(context_branch_id = branch_id)
         await new_ctx_data_manager.enter()
@@ -619,6 +613,12 @@ class Core:
         except BaseException:
             await new_ctx_data_manager.exit()
             raise
+
+        # 新分支同步成功后再切换，避免失败时活动分支指向未完成的上下文
+        await self.runtime.context_manager.set_active_branch_id(
+            user_id = user_id,
+            branch_id = branch_id
+        )
 
         # 返回未解锁的数据管理器
         return new_ctx_data_manager

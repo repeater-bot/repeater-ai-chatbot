@@ -21,13 +21,11 @@ class TaskPool:
             self,
             user_id: str,
             task_id: str,
-            coro: Coroutine[None, None, T],
-            semaphore: asyncio.Semaphore
+            coro: Coroutine[None, None, T]
         ) -> T:
         try:
             return await coro
         finally:
-            semaphore.release()
             async with await self._pool_locks.get_lock(user_id):
                 tasks = self._tasks.get(user_id)
                 if tasks is not None:
@@ -57,10 +55,10 @@ class TaskPool:
                 task = asyncio.create_task(self._run_task(
                     user_id = user_id,
                     task_id = task_id,
-                    coro = coro,
-                    semaphore = semaphore
+                    coro = coro
                 ))
                 self._tasks[user_id][task_id] = task
+                task.add_done_callback(lambda _: semaphore.release())
             await asyncio.sleep(0)
             return task
         except BaseException:
