@@ -57,7 +57,6 @@ class ModelRequester:
         self._model_info_client = model_info_client
         self._fastapi_request = fastapi_request
         self._stream_chunk_queue: asyncio.Queue[Delta | ContentUnit | None] = asyncio.Queue()
-        self._tool_responses: list[list[ContentUnit]] = []
         self._last_turn_inject_message: Callable[[], str | None | Awaitable[str | None]] = lambda: None
         self._running: bool = False
 
@@ -120,7 +119,6 @@ class ModelRequester:
                     loop_times = loop_times,
                     max_loop_times = max_loop_times,
                 )
-                self._tool_responses.append(results)
                 for tool_response in results:
                     await self._stream_chunk_queue.put(tool_response)
                 if request.context:
@@ -142,7 +140,7 @@ class ModelRequester:
                     request.remove_reasoning_prompt = False
                     
                 response.new_context.clear()
-                raise Regenerate(request)
+                raise Regenerate(request, tool_responses = results)
         else:
             message = await self.get_last_turn_inject_message()
             if message is not None:
@@ -190,15 +188,20 @@ class ModelRequester:
                     stream = stream
                 )
                 responses.add_copy(response)
-                responses.tool_requests = self._tool_responses
-                await self._parse_response(
-                    request = request,
-                    response = response,
-                    runtime = runtime,
-                    available_tool_calls = available_tool_calls,
-                    loop_times = generated_times,
-                    max_loop_times = max_generated_times
-                )
+                responses.tool_requests.append([])
+                try:
+                    await self._parse_response(
+                        request = request,
+                        response = response,
+                        runtime = runtime,
+                        available_tool_calls = available_tool_calls,
+                        loop_times = generated_times,
+                        max_loop_times = max_generated_times
+                    )
+                except Regenerate as regenerate:
+                    if regenerate.tool_responses:
+                        responses.tool_requests[-1] = regenerate.tool_responses
+                    raise
                 raise GenerateFinished
             except Regenerate as e:
                 logger.info(
