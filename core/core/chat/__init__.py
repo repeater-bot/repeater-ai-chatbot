@@ -13,6 +13,11 @@ from ._task_lifespan import (
     TaskStatusStacks,
     TaskContextBuffers
 )
+from ._chat_result import (
+    StreamUnit,
+    ChatResult,
+)
+from ._chat_compact import ChatCompactInfo
 
 __all__ = [
     "Core",
@@ -28,4 +33,7 @@ __all__ = [
     "TaskLifespan",
     "TaskStatusStacks",
     "TaskContextBuffers",
+    "StreamUnit",
+    "ChatResult",
+    "ChatCompactInfo",
 ]

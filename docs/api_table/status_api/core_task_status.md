@@ -21,8 +21,6 @@
     - `Checking Blacklist`
     - `Getting Config`
     - `Getting model`
-    - `Mapping user name`
-    - `Getting template parser`
     - `Processing context`
       - `Getting history context`
       - `Role mapping`
@@ -58,8 +56,6 @@
   - `Prepareing`
     - `Checking Blacklist`
     - `Getting model`
-    - `Mapping user name`
-    - `Getting template parser`
     - `Processing context`
       - `Getting history context`
       - `Role mapping`

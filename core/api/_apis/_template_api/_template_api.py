@@ -30,8 +30,8 @@ async def template(user_id: str, request: ExpandVariableRequest):
     config = await config_loader.load(user_id=user_id)
 
     template_parser = await server.core.get_template_parser(
-        user_config = config,
-        global_config = Global_Config_Manager.get_configs(),
+        user_configs = config,
+        global_configs = Global_Config_Manager.get_configs(),
     )
 
     # 调用PromptVP类处理文本

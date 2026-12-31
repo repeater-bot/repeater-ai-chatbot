@@ -68,9 +68,12 @@
         - `finish_reason_cause` (str): 模型结束生成的原因，该字段为可读版本，由程序自动生成
         - `request_log` (RequestLogObject): [Request Log Object](../../request_log/request_log_object.md)
         - `request_statistics` (str): 请求统计信息，由程序自动生成
+        - `branch_id` (str): 分支ID，用于标识当前请求使用的分支
+        - `compact_new_branch` (str): 当这个字段存在且不为空时
         - `status` (int): 状态码，这里和http状态码一致，只是为了报告而写，通常应该优先选择检查 http 报告的状态码而不是这个字段
       - `JSON STREAM`:
         - *\*每一行*
+          - `branch_id` (str): 当前 Chunk 会保存到的分支 ID
           - **Delta**:
             - `id` (str): 请求ID
             - `reasoning_content` (str): CoT回复内容，即使模型没有返回CoT它仍然存在，注意判断逻辑应为非null和非空字符串
