@@ -198,7 +198,9 @@ class Core:
             message: str,
         ) -> None:
         raise NotImplementedError("Not implemented yet")
-    
+    # endregion
+
+    # region > Chat
     async def chat(
             self,
             fastapi_request: FastAPI_Request,
@@ -622,3 +624,4 @@ class Core:
 
         # 返回未解锁的数据管理器
         return new_ctx_data_manager
+    # endregion
